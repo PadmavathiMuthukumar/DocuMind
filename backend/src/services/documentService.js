@@ -31,6 +31,10 @@ function duplicateResult(filename, existing) {
   };
 }
 
+function notFoundError() {
+  return new AppError(404, "DOCUMENT_NOT_FOUND", "Document not found.");
+}
+
 export function createDocumentService({ semanticClient, uploadDir }) {
   /**
    * The whole pipeline for ONE uploaded file.
@@ -62,7 +66,7 @@ export function createDocumentService({ semanticClient, uploadDir }) {
     // 3. Create the MongoDB record (or reuse the one from a failed attempt).
     try {
       if (record) {
-        await removeFileQuietly(path.join(uploadDir, record.storedName));
+        await removeFileQuietly(path.join(uploadDir, path.basename(record.storedName)));
 
         record.originalName = filename;
         record.storedName = file.filename;
@@ -130,7 +134,61 @@ export function createDocumentService({ semanticClient, uploadDir }) {
     }
   }
 
-  return { processUploadedFile };
+  /** All documents, newest first (at most 200 for now). */
+  async function listDocuments() {
+    const records = await Document.find().sort({ createdAt: -1 }).limit(200);
+
+    return records.map((record) => record.toApi());
+  }
+
+  /** One document, or a 404 error. `documentId` must already be validated. */
+  async function getDocument(documentId) {
+    const record = await Document.findOne({ documentId });
+
+    if (!record) {
+      throw notFoundError();
+    }
+
+    return record.toApi();
+  }
+
+  /**
+   * Deletes a document everywhere. The order is: vectors, file, record.
+   * Every step can be repeated safely, so if something fails the user
+   * just deletes again.
+   */
+  async function deleteDocument(documentId) {
+    const record = await Document.findOne({ documentId });
+
+    if (!record) {
+      throw notFoundError();
+    }
+
+    if (record.status === "processing") {
+      throw new AppError(
+        409,
+        "DOCUMENT_BUSY",
+        "This document is still being processed. Try again in a moment."
+      );
+    }
+
+    // 1. ChromaDB. If Python is down this throws, and nothing else is touched.
+    const result = await semanticClient.deleteDocument(record.documentId);
+
+    // 2. The stored file (a missing file is fine).
+    await removeFileQuietly(path.join(uploadDir, path.basename(record.storedName)));
+
+    // 3. The record, last.
+    await Document.deleteOne({ _id: record._id });
+
+    return {
+      document_id: record.documentId,
+      deleted: true,
+      deleted_chunks: Number(result.deleted_chunks) || 0,
+    };
+  }
+
+  return { processUploadedFile, listDocuments, getDocument, deleteDocument };
 }
 
 /**

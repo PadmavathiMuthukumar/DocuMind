@@ -3,6 +3,19 @@
 import { AppError } from "../middleware/errorHandler.js";
 import { removeFileQuietly } from "../utils/fileHelpers.js";
 
+const DOCUMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+
+// Reads :id from the URL and makes sure it has a safe shape.
+function readDocumentId(req) {
+  const id = req.params.id;
+
+  if (!DOCUMENT_ID_PATTERN.test(id)) {
+    throw new AppError(400, "INVALID_DOCUMENT_ID", "The document id is not valid.");
+  }
+
+  return id;
+}
+
 export function createDocumentController({ documentService }) {
   async function upload(req, res) {
     const files = req.files ?? [];
@@ -35,5 +48,23 @@ export function createDocumentController({ documentService }) {
     res.status(summary.indexed > 0 ? 201 : 200).json({ results, summary });
   }
 
-  return { upload };
+  async function list(req, res) {
+    const documents = await documentService.listDocuments();
+
+    res.json({ documents, count: documents.length });
+  }
+
+  async function get(req, res) {
+    const document = await documentService.getDocument(readDocumentId(req));
+
+    res.json({ document });
+  }
+
+  async function remove(req, res) {
+    const result = await documentService.deleteDocument(readDocumentId(req));
+
+    res.json(result);
+  }
+
+  return { upload, list, get, remove };
 }
