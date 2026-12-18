@@ -1,122 +1,98 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+// frontend/src/App.jsx
 
-function App() {
-  const [count, setCount] = useState(0)
+import { useEffect, useState } from 'react'
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+import LoadingSpinner from './components/LoadingSpinner.jsx'
+import Navbar from './components/Navbar.jsx'
+import Documents from './pages/Documents.jsx'
+import Home from './pages/Home.jsx'
+import { getStatus } from './services/api.js'
 
-      <div className="ticks"></div>
+const STATUS_REFRESH_MS = 15_000
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+// Each light is "ok", "down" or "unknown".
+const UNKNOWN = { backend: 'unknown', database: 'unknown', semantic: 'unknown' }
+const BACKEND_DOWN = { backend: 'down', database: 'unknown', semantic: 'unknown' }
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+// Turns the answer of GET /api/status into the three simple lights.
+function statusFromApi(data) {
+  return {
+    backend: 'ok',
+    database: data.database === 'connected' ? 'ok' : 'down',
+    semantic: data.semantic?.status === 'ok' ? 'ok' : 'down',
+  }
 }
 
-export default App
+// The warning for the most important problem, or null if all is well.
+function warningFor(status) {
+  if (status.backend === 'down') {
+    return 'Cannot reach the DocuMind backend. Start it with npm run dev in the backend folder.'
+  }
+
+  if (status.database === 'down') {
+    return 'The backend cannot reach its database (MongoDB). Check the connection settings in backend/.env.'
+  }
+
+  if (status.semantic === 'down') {
+    return 'The document service (Python) is not running. Uploading, searching and deleting will not work until it is started.'
+  }
+
+  return null
+}
+
+export default function App() {
+  // Which page is shown. We keep it simple: no router library.
+  const [page, setPage] = useState('home')
+  const [status, setStatus] = useState(UNKNOWN)
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function refresh() {
+      try {
+        const data = await getStatus()
+
+        if (!cancelled) {
+          setStatus(statusFromApi(data))
+        }
+      } catch {
+        if (!cancelled) {
+          setStatus(BACKEND_DOWN)
+        }
+      }
+    }
+
+    refresh()
+    const timer = setInterval(refresh, STATUS_REFRESH_MS)
+
+    // Cleanup: runs when the component goes away.
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [])
+
+  const warning = warningFor(status)
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      <Navbar page={page} onNavigate={setPage} status={status} />
+
+      {status.backend === 'unknown' && (
+        <div className="mx-auto max-w-5xl px-4 pt-4">
+          <LoadingSpinner label="Checking services..." />
+        </div>
+      )}
+
+      {warning && (
+        <div role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <div className="mx-auto max-w-5xl">{warning}</div>
+        </div>
+      )}
+
+      <main className="mx-auto max-w-5xl px-4 py-8">
+        {page === 'home' ? <Home /> : <Documents />}
+      </main>
+    </div>
+  )
+}
